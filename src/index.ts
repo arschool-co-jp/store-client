@@ -3,7 +3,7 @@
 import { Ranking } from './ranking.js';
 import { Session } from './session.js';
 import { defaultStorage, Store, type StorageLike } from './storage.js';
-import { Sync } from './sync.js';
+import { Sync, type SaveData } from './sync.js';
 import { Transfer } from './transfer.js';
 
 export { StoreError } from './errors.js';
@@ -11,10 +11,10 @@ export { checkName, cleanName, normalizeName, DEFAULT_NAME, NAME_MAX } from './n
 export { PERIODS, type Period } from './period.js';
 export type { Board, BoardEntry, NameResult, Ranking, ReportResult, Run } from './ranking.js';
 export { memoryStorage, type StorageLike } from './storage.js';
-export { canonical, type SaveData, type Sync, type SyncHandlers, type SyncStatus } from './sync.js';
+export { canonical, type CheckOptions, type SaveData, type Sync, type SyncHandlers, type SyncStatus } from './sync.js';
 export { CODE_DIGITS, formatCode, type IssueResult, type PreviewResult, type ReceiveResult, type ResumeResult, type Transfer, type TransferFailure, type TransferSummary } from './transfer.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 export type Environment = 'production' | 'staging';
 
@@ -48,8 +48,9 @@ export type StoreClient = {
     transfer: Transfer;
     sync: Sync;
     // ページを開いたときに 1 回呼ぶ: 送り待ちの記録と、確定待ちの引き継ぎを送り直し、結びついていればセーブをそろえる。
-    // name: いまのなまえ（記録と一緒に送る。無ければ null）。API が使えなくても例外にしない
-    start(name?: string | null): Promise<void>;
+    // name: いまのなまえ（記録と一緒に送る。無ければ null）。API が使えなくても例外にしない。
+    // options.local: ページを開いた時点のセーブ（開いた直後に、遊んでいなくてもセーブが変わるゲームは渡す。sync.check の local と同じ）
+    start(name?: string | null, options?: { local?: SaveData }): Promise<void>;
 };
 
 const GAME_ID = /^[a-z][a-z0-9-]{1,30}$/;
@@ -77,11 +78,11 @@ export function createStoreClient(options: StoreClientOptions): StoreClient {
         ranking,
         transfer,
         sync,
-        async start(name = null) {
+        async start(name = null, options = {}) {
             try {
                 await transfer.resume();
                 await ranking.flush(name);
-                await sync.check({ force: true });
+                await sync.check({ force: true, local: options.local });
             } catch {
                 // 保存先やネットワークの失敗で、ゲームの開始を止めない
             }

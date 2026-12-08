@@ -16,7 +16,7 @@
 ```json
 {
   "dependencies": {
-    "@arschool/store-client": "https://github.com/arschool-co-jp/store-client/releases/download/v0.1.0/arschool-store-client-0.1.0.tgz"
+    "@arschool/store-client": "https://github.com/arschool-co-jp/store-client/releases/download/v0.2.0/arschool-store-client-0.2.0.tgz"
   }
 }
 ```
@@ -44,7 +44,7 @@ store.sync.configure({
 });
 
 // ページを開いたときに 1 回: 送り待ちの記録・確定待ちの引き継ぎを送り直し、セーブをそろえる
-await store.start(playerName);
+await store.start(playerName, { local: saveAtOpen });
 ```
 
 ### ランキング
@@ -79,7 +79,8 @@ const received = await store.transfer.receive(code, save => applySave(save));
 // { ok: true, linked: true }  結びついた
 // { ok: true, linked: false } 端末への保存まで済んだが、確定がまだ届いていない（次の start() が送り直す）
 // { ok: false, reason }       not_found / used / expired / too_many_tries / same_device / linked / too_many_devices /
-//                             network（つながらなかった）/ save_failed（端末に保存できなかった）/ error
+//                             network（つながらなかった）/ save_failed（端末に保存できなかった。端末のデータは元のまま）/
+//                             confirm_failed（端末への保存は済んだが、結びつけはできなかった。データは受け取ったもの）/ error
 
 // この端末を外す（成功すると、この端末の ID は作り直しになる。端末のセーブを最初からに戻すのはゲームの仕事）
 await store.transfer.unlink();                               // { ok: true } | { ok: false, reason: 'last_device' | … }
@@ -112,10 +113,12 @@ await store.sync.push();
 | `unchanged` | そろっている |
 | `pushed` | 端末の中身を送った |
 | `pulled` | サーバーの中身を取り込んだ（`write` が呼ばれた） |
+| `error` | ゲーム側の `read` / `write` / `choose` が例外を投げた（何も変えていない。次の機会にやり直す） |
 
 - サーバーだけが進んでいたら取り込み、端末だけが進んでいたら送り、両方が進んでいたら `choose` で利用者に選んでもらう
 - コードを出したあとに、もとの端末で進めた分は、結びついたあとの最初の確認で送る（消えない）
 - 中身が同じかどうかは、キーの順番に左右されない形で比べる。`read` が返す値に、呼ぶたびに変わるもの（時刻など）を入れない
+- **ページを開いた直後に、遊んでいなくてもセーブが変わるゲーム**（ログインのごほうび・日替わりのスタンプなど）は、変わる前のセーブを `start(name, { local })` に渡す。渡さないと、開くたびに「この端末で進めた」とみなされ、ほかの端末でも進めていたときに毎回 `choose` が呼ばれる。渡した場合、サーバーのほうが進んでいれば取り込み（`write`）、そのあとでゲームが開いたときの変更をやり直す
 
 ## 守ってほしいこと
 

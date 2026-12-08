@@ -21,8 +21,18 @@ export type SyncHandlers<T extends SaveData = SaveData> = {
 
 // skipped: 前の確認から間がないので呼ばなかった / offline: つながらなかった / not_linked: 結びついていない /
 // unlinked: 結びつきが外れていた（1 台の状態に戻した。端末の中身はそのまま）/ unchanged: そろっている /
-// pushed: 端末の中身を送った / pulled: サーバーの中身を取り込んだ
-export type SyncStatus = 'skipped' | 'offline' | 'not_linked' | 'unlinked' | 'unchanged' | 'pushed' | 'pulled';
+// pushed: 端末の中身を送った / pulled: サーバーの中身を取り込んだ /
+// error: ゲーム側の read / write / choose が例外を投げた（何も変えていない。次の機会にやり直す）
+export type SyncStatus = 'skipped' | 'offline' | 'not_linked' | 'unlinked' | 'unchanged' | 'pushed' | 'pulled' | 'error';
+
+export type CheckOptions = {
+    // 前の確認から 1 分たっていなくても確かめる（ページを開いたとき）
+    force?: boolean;
+    // 「端末の中身」として比べるセーブ。省くと read() の値。
+    // ページを開いた直後に、遊んでいなくてもセーブが変わるゲーム（ログインのごほうびなど）は、変わる前のセーブを渡す
+    // （渡さないと、開くたびに「端末で進めた」とみなされ、ほかの端末でも進めていたときに毎回 choose が呼ばれる）
+    local?: SaveData;
+};
 
 type State = {
     linked: boolean;
@@ -95,40 +105,53 @@ export class Sync {
 
     // サーバーの版を確かめて、そろえる。ページを開いたとき（force: true）と、タブが見えるようになったときに呼ぶ。
     // force でなければ、前の確認から 1 分たっていないときは何もしない
-    check(options: { force?: boolean } = {}): Promise<SyncStatus> {
-        return this.exclusive(async () => {
-            this.need();
-            const now = this.now();
-            if (!options.force && this.lastCheck !== null && now - this.lastCheck < MIN_INTERVAL_MS) return 'skipped';
-            this.lastCheck = now;
-            let remote: Remote | null;
-            try {
-                remote = await this.fetchRemote();
-            } catch {
-                return 'offline';
-            }
-            const state = await this.load();
-            if (!remote) {
-                if (!state.linked) return 'not_linked';
-                await this.save({ ...EMPTY });
-                this.onLinkChange();
-                return 'unlinked';
-            }
-            if (!state.linked) this.onLinkChange();
-            return this.reconcile(state, remote, 0);
-        });
+    check(options: CheckOptions = {}): Promise<SyncStatus> {
+        this.need();
+        return this.exclusive(() => this.guarded(() => this.doCheck(options)));
+    }
+
+    // ゲーム側の関数（read / write / choose）の例外を外に出さない
+    private async guarded(fn: () => Promise<SyncStatus>): Promise<SyncStatus> {
+        try {
+            return await fn();
+        } catch {
+            return 'error';
+        }
+    }
+
+    private async doCheck(options: CheckOptions): Promise<SyncStatus> {
+        const now = this.now();
+        if (!options.force && this.lastCheck !== null && now - this.lastCheck < MIN_INTERVAL_MS) return 'skipped';
+        this.lastCheck = now;
+        let remote: Remote | null;
+        try {
+            remote = await this.fetchRemote();
+        } catch {
+            return 'offline';
+        }
+        const state = await this.load();
+        if (!remote) {
+            if (!state.linked) return 'not_linked';
+            await this.save({ ...EMPTY });
+            this.onLinkChange();
+            return 'unlinked';
+        }
+        if (!state.linked) this.onLinkChange();
+        return this.reconcile(state, remote, 0, options.local);
     }
 
     // 区切り（ゲームオーバーなど）で呼ぶ。結びついていて、最後に合わせた中身から変わっていれば送る
     push(): Promise<SyncStatus> {
-        return this.exclusive(async () => {
-            const h = this.need();
-            const state = await this.load();
-            if (!state.linked) return 'not_linked';
-            const local = await h.read();
-            if (canonical(local) === state.base) return 'unchanged';
-            return this.put(state, state.version, local, 0);
-        });
+        const h = this.need();
+        return this.exclusive(() =>
+            this.guarded(async () => {
+                const state = await this.load();
+                if (!state.linked) return 'not_linked';
+                const local = await h.read();
+                if (canonical(local) === state.base) return 'unchanged';
+                return this.put(state, state.version, local, 0);
+            }),
+        );
     }
 
     private async fetchRemote(): Promise<Remote | null> {
@@ -138,9 +161,9 @@ export class Sync {
         return { version: r.version, data: r.data, updatedAt: Date.parse(r.updated_at ?? '') || null };
     }
 
-    private async reconcile(state: State, remote: Remote, depth: number): Promise<SyncStatus> {
+    private async reconcile(state: State, remote: Remote, depth: number, given?: SaveData): Promise<SyncStatus> {
         const h = this.need();
-        const local = await h.read();
+        const local = given ?? (await h.read());
         const localText = canonical(local);
         const remoteText = canonical(remote.data);
         // 最後に合わせた中身。結びついたばかりなら、コードを出したときに預けた中身
@@ -167,7 +190,7 @@ export class Sync {
         if (choice === 'remote') return this.pull(remote);
         // 端末の中身で続ける。送れなかったときに次の機会に送れるよう、先に版を合わせておく
         await this.save(synced);
-        return this.put(synced, remote.version, await h.read(), depth);
+        return this.put(synced, remote.version, given ?? (await h.read()), depth);
     }
 
     private async pull(remote: Remote): Promise<SyncStatus> {

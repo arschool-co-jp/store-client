@@ -12,7 +12,8 @@ import { canonical, type SaveData, type Sync } from './sync.js';
 export type TransferSummary = { best: number | null; points: number | null; plays: number | null; name: string | null };
 
 // サーバーが返す理由（not_found / used / expired / too_many_tries / same_device / linked / too_many_devices / last_device）と、
-// network（つながらなかった。あとでもう一度）、save_failed（端末に保存できなかった）、error（そのほか）
+// network（つながらなかった。あとでもう一度）、save_failed（端末に保存できなかった。端末のデータは元のまま）、
+// confirm_failed（端末への保存は済んだが、結びつけはできなかった。端末のデータは受け取ったものに置き換わっている）、error（そのほか）
 export type TransferFailure = { ok: false; reason: string };
 export type IssueResult = { ok: true; code: string; expiresAt: number } | TransferFailure;
 export type PreviewResult = { ok: true; summary: TransferSummary; expiresAt: number | null } | TransferFailure;
@@ -96,7 +97,7 @@ export class Transfer {
         const result = await this.confirm(pending, save);
         if (result === 'linked') return { ok: true, linked: true };
         if (result === 'pending') return { ok: true, linked: false };
-        return { ok: false, reason: 'error' };
+        return { ok: false, reason: 'confirm_failed' };
     }
 
     // 確定が届いていないコードがあれば、送り直す（ページを開いたときに呼ぶ）

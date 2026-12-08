@@ -1,6 +1,6 @@
 {
   "name": "@arschool/store-client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "ゲーム用のクライアントライブラリ（オンラインランキング・べつの端末との引き継ぎとセーブの同期）",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",

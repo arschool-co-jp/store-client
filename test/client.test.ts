@@ -441,3 +441,90 @@ describe('版', () => {
         expect(VERSION).toBe(pkg.version);
     });
 });
+
+describe('0.2.0 で足した・変えたこと', () => {
+    it('端末への保存は済んだが確定を断られたら confirm_failed（受け取りの失敗と分ける）', async () => {
+        const a = device();
+        const b = device();
+        const issued = await a.client.transfer.issue(a.save);
+        if (!issued.ok) throw new Error('issue');
+        await b.client.ranking.board('all');
+        server.fail('confirm_transfer', 400); // サーバーが拒否した
+        let applied = false;
+        const r = await b.client.transfer.receive(issued.code, () => void (applied = true));
+        expect(r).toEqual({ ok: false, reason: 'confirm_failed' });
+        expect(applied).toBe(true);
+        expect(await b.client.transfer.resume()).toBe('none'); // 送り直さない
+        expect(await b.client.sync.isLinked()).toBe(false);
+    });
+
+    it('開いた直後に変わる分（ログインのごほうびなど）は、start に開いたときのセーブを渡せば「端末で進めた」とみなさない', async () => {
+        const a = device();
+        const b = device();
+        await link(a, b);
+        await a.client.sync.check({ force: true });
+        b.save = { v: 1, best: 720, save: { points: 20 } };
+        await b.client.sync.push();
+
+        // a を開き直す。開いた直後にスタンプでポイントが増える
+        const atOpen = structuredClone(a.save);
+        a.open();
+        a.save = { ...structuredClone(atOpen), save: { points: 1 } };
+        await a.client.start(null, { local: atOpen });
+        expect(a.choices).toBe(0);
+        expect(a.save).toMatchObject({ best: 720 }); // 確認なしに取り込んだ
+
+        // 渡さないと、両方で進めたとみなして選ばせる
+        b.save = { v: 1, best: 900, save: { points: 30 } };
+        await b.client.sync.push();
+        a.open();
+        a.save = { ...structuredClone(a.save), save: { points: 2 } };
+        await a.client.start(null);
+        expect(a.choices).toBe(1);
+    });
+
+    it('開いたときのセーブを渡しても、端末だけが進めていた分は送る', async () => {
+        const a = device();
+        const b = device();
+        await link(a, b);
+        await a.client.sync.check({ force: true });
+        a.save = { v: 1, best: 500, save: { points: 9 } };
+        const atOpen = structuredClone(a.save);
+        a.open();
+        expect(await a.client.sync.check({ force: true, local: atOpen })).toBe('pushed');
+        expect(await b.client.sync.check({ force: true })).toBe('pulled');
+        expect(b.save).toMatchObject({ best: 500 });
+    });
+
+    it('ゲーム側の write / read が例外を投げても、check / push は例外にせず error を返す（次の機会にやり直せる）', async () => {
+        const a = device();
+        const b = device();
+        await link(a, b);
+        await a.client.sync.check({ force: true });
+        b.save = { v: 1, best: 720, save: { points: 20 } };
+        await b.client.sync.push();
+        let broken = true;
+        a.client.sync.configure({
+            read: () => structuredClone(a.save),
+            write: data => {
+                if (broken) throw new Error('quota');
+                a.save = structuredClone(data);
+            },
+            choose: () => 'remote',
+        });
+        expect(await a.client.sync.check({ force: true })).toBe('error');
+        expect(a.save).toMatchObject({ best: 0 });
+        broken = false;
+        expect(await a.client.sync.check({ force: true })).toBe('pulled');
+        expect(a.save).toMatchObject({ best: 720 });
+
+        a.client.sync.configure({
+            read: () => {
+                throw new Error('broken');
+            },
+            write: () => undefined,
+            choose: () => 'remote',
+        });
+        expect(await a.client.sync.push()).toBe('error');
+    });
+});
