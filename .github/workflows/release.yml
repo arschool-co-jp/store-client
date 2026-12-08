@@ -1,0 +1,46 @@
+# リリース: v<版> のタグを push すると、テストを通してから tarball を作り、GitHub のリリースに添付する。
+# 手で実行（workflow_dispatch）したときは、リリースは作らず、tarball を成果物として残すだけ（手順の確認用）。
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: タグと package.json の版が同じことを確かめる
+        if: github.event_name == 'push'
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "タグ $GITHUB_REF_NAME と package.json の版 $version が違います" >&2
+            exit 1
+          fi
+      - run: npm pack
+      - name: リリースノート（CHANGELOG.md のその版の節）
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          awk -v v="## $version" '$0 ~ "^## " { on = index($0, v) == 1 } on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md に $version の節がありません" >&2; exit 1; }
+          cat notes.md
+      - name: リリースを作る
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" ./*.tgz --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+      - name: tarball を成果物として残す（手で実行したとき）
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: '*.tgz'

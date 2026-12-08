@@ -1,0 +1,90 @@
+// ゲーム用の API（オンラインランキング・べつの端末との引き継ぎとセーブの同期）のクライアント。
+// 画面は持たない。認証・再送・引き継ぎの手順・同期の判断をここで行い、ゲームは画面と、セーブの読み書きを用意する。
+import { Ranking } from './ranking.js';
+import { Session } from './session.js';
+import { defaultStorage, Store, type StorageLike } from './storage.js';
+import { Sync } from './sync.js';
+import { Transfer } from './transfer.js';
+
+export { StoreError } from './errors.js';
+export { checkName, cleanName, normalizeName, DEFAULT_NAME, NAME_MAX } from './names.js';
+export { PERIODS, type Period } from './period.js';
+export type { Board, BoardEntry, NameResult, Ranking, ReportResult, Run } from './ranking.js';
+export { memoryStorage, type StorageLike } from './storage.js';
+export { canonical, type SaveData, type Sync, type SyncHandlers, type SyncStatus } from './sync.js';
+export { CODE_DIGITS, formatCode, type IssueResult, type PreviewResult, type ReceiveResult, type ResumeResult, type Transfer, type TransferFailure, type TransferSummary } from './transfer.js';
+
+export const VERSION = '0.1.0';
+
+export type Environment = 'production' | 'staging';
+
+const HOSTS: Record<Environment, string> = {
+    production: 'https://store.arschool.net',
+    staging: 'https://store-stg.arschool.net',
+};
+
+export type StoreClientOptions = {
+    // ゲーム ID（API の管理者から伝えられたもの）
+    gameId: string;
+    // 接続先。production の API は、そのゲームの production のオリジンからしか呼べない（それ以外は staging を使う）
+    environment?: Environment;
+    // 接続先を直接指定する（ローカルで動かした API など）。environment より優先
+    baseUrl?: string;
+    // 保存先（既定は localStorage）
+    storage?: StorageLike;
+    // ID を作り直したとき（この端末の ID がサーバーで無効になっていた・この端末を外した）。
+    // ランキング上は別人になり、結びつきも外れている。端末のセーブをどうするかは、ゲームが決める
+    onIdentityReset?: () => void;
+    // テスト用
+    fetch?: typeof fetch;
+    now?: () => number;
+    timeoutMs?: number;
+};
+
+export type StoreClient = {
+    gameId: string;
+    baseUrl: string;
+    ranking: Ranking;
+    transfer: Transfer;
+    sync: Sync;
+    // ページを開いたときに 1 回呼ぶ: 送り待ちの記録と、確定待ちの引き継ぎを送り直し、結びついていればセーブをそろえる。
+    // name: いまのなまえ（記録と一緒に送る。無ければ null）。API が使えなくても例外にしない
+    start(name?: string | null): Promise<void>;
+};
+
+const GAME_ID = /^[a-z][a-z0-9-]{1,30}$/;
+
+export function createStoreClient(options: StoreClientOptions): StoreClient {
+    if (!GAME_ID.test(options.gameId)) throw new Error(`store-client: gameId の形が違います: ${options.gameId}`);
+    const host = (options.baseUrl ?? `${HOSTS[options.environment ?? 'staging']}/${options.gameId}`).replace(/\/+$/, '');
+    const store = new Store(options.storage ?? defaultStorage(), `store-client:${options.gameId}:`);
+    const now = options.now ?? (() => Date.now());
+    const doFetch: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
+
+    // ID を作り直したら、前の ID に結びついた端末側の状態を片付ける（送り待ちの記録は残し、新しい ID で送る）
+    const onReset = async () => {
+        await Promise.all([sync.reset(), ranking.reset(), transfer.reset()]);
+        options.onIdentityReset?.();
+    };
+    const session = new Session({ baseUrl: host, store, fetch: doFetch, now, timeoutMs: options.timeoutMs ?? 10_000, onReset });
+    const ranking = new Ranking(session, store, now, () => crypto.randomUUID());
+    const sync = new Sync(session, store, now, () => ranking.forgetBoards());
+    const transfer = new Transfer(session, store, sync, ranking);
+
+    return {
+        gameId: options.gameId,
+        baseUrl: host,
+        ranking,
+        transfer,
+        sync,
+        async start(name = null) {
+            try {
+                await transfer.resume();
+                await ranking.flush(name);
+                await sync.check({ force: true });
+            } catch {
+                // 保存先やネットワークの失敗で、ゲームの開始を止めない
+            }
+        },
+    };
+}
