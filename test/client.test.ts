@@ -528,3 +528,47 @@ describe('0.2.0 で足した・変えたこと', () => {
         expect(await a.client.sync.push()).toBe('error');
     });
 });
+
+describe('0.3.0 で足したこと（引き継ぎコードの桁数）', () => {
+    it('formatCode: 6 桁は 3 桁ずつ、12 桁は 4 桁ずつ。入力の途中でも、桁数を超えても使える', () => {
+        expect(formatCode('123456', 6)).toBe('123 456');
+        expect(formatCode('123-456', 6)).toBe('123 456');
+        expect(formatCode('1234', 6)).toBe('123 4');
+        expect(formatCode('123', 6)).toBe('123');
+        expect(formatCode('1234567', 6)).toBe('123 456');
+        expect(formatCode('', 6)).toBe('');
+        // 桁数を渡さなければ、これまでどおり 12 桁（4 桁ずつ）
+        expect(formatCode('123456789012')).toBe('1234 5678 9012');
+        expect(formatCode('12345')).toBe('1234 5');
+        expect(formatCode('1234567890123')).toBe('1234 5678 9012');
+    });
+
+    it('codeDigits: 6 を渡すと、6 桁のコードを 3 桁ずつ表示し、区切りの入った入力で受け取れる', async () => {
+        server.codeDigits = 6;
+        const make = () => {
+            const d = { save: { v: 1, best: 0, save: { points: 0 } } as SaveData, client: null as unknown as StoreClient };
+            d.client = createStoreClient({ gameId: 'sandbox', codeDigits: 6, storage: memoryStorage(), fetch: server.fetch });
+            return d;
+        };
+        const a = make();
+        const b = make();
+        expect(a.client.transfer.codeDigits).toBe(6);
+        const issued = await a.client.transfer.issue(a.save);
+        if (!issued.ok) throw new Error('issue');
+        const shown = a.client.transfer.formatCode(issued.code);
+        expect(shown).toMatch(/^\d{3} \d{3}$/);
+        expect(a.client.transfer.isComplete(shown)).toBe(true);
+        expect(a.client.transfer.isComplete(shown.slice(0, 5))).toBe(false);
+        expect(a.client.transfer.isComplete(`${issued.code}0`)).toBe(false);
+        expect(await b.client.transfer.preview(shown)).toMatchObject({ ok: true });
+        expect(await b.client.transfer.receive(shown, save => void (b.save = save))).toEqual({ ok: true, linked: true });
+    });
+
+    it('codeDigits を渡さなければ 12 桁。6 と 12 のほかは受け付けない', () => {
+        const client = createStoreClient({ gameId: 'sandbox', storage: memoryStorage() });
+        expect(client.transfer.codeDigits).toBe(12);
+        expect(client.transfer.formatCode('123456789012')).toBe('1234 5678 9012');
+        expect(client.transfer.isComplete('1234 5678 9012')).toBe(true);
+        expect(() => createStoreClient({ gameId: 'sandbox', codeDigits: 8 as 6, storage: memoryStorage() })).toThrow();
+    });
+});

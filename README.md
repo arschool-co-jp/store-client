@@ -25,6 +25,7 @@
 | 登録したオリジン | ゲームを配信するオリジン（production / staging・ローカル開発）。**登録したオリジンで動いているゲームからしか使えない**（ブラウザが止める）。production の接続先は、production のオリジンからだけ使える |
 | 記録の検証の値 | 1 回の操作で伸びる上限、刻み、1 回の操作の最短時間、記録の上限。これを外れる記録は受け付けられない（下記「ランキング」） |
 | 引き継ぎを使うか | 使わない登録のゲームでは、`transfer` と `sync` は使えない |
+| 引き継ぎコードの桁数 | 6 か 12（ゲームごとに決まっている）。`createStoreClient` の `codeDigits` に書く。登録と違う桁数を書くと、コードの表示と入力が合わない |
 | 連絡先 | 質問・相談・不具合の報告を受ける場所 |
 
 データはゲームごとに別で、production と staging も別（staging のデータは試験用で、予告なく消えることがある）。秘密の値（キーなど）は無い。
@@ -36,7 +37,7 @@
 ```json
 {
   "dependencies": {
-    "@arschool/store-client": "https://github.com/arschool-co-jp/store-client/releases/download/v0.2.0/arschool-store-client-0.2.0.tgz"
+    "@arschool/store-client": "https://github.com/arschool-co-jp/store-client/releases/download/v0.3.0/arschool-store-client-0.3.0.tgz"
   }
 }
 ```
@@ -50,6 +51,8 @@ import { createStoreClient, checkName } from '@arschool/store-client';
 
 const store = createStoreClient({
   gameId: 'mygame',
+  // 引き継ぎコードの桁数（管理者から受け取った値。6 か 12。書かなければ 12）
+  codeDigits: 6,
   // production の API は、ゲームの production のオリジンからしか呼べない。それ以外（staging・ローカル開発）は staging
   environment: location.origin === 'https://game.example.jp' ? 'production' : 'staging',
   // この端末の ID が作り直されたとき（ランキング上は別人になり、結びつきも外れている）
@@ -93,7 +96,7 @@ await store.ranking.reportPlayer(entry.pid);        // よくないなまえを�
 ### べつの端末で遊ぶ
 
 ```ts
-// もとの端末: コードを出す（12 桁、24 時間有効）
+// もとの端末: コードを出す（数字 6 桁か 12 桁、24 時間有効）
 const issued = await store.transfer.issue(loadSave());      // { ok: true, code, expiresAt } | { ok: false, reason }
 
 // あたらしい端末: 中身を確かめる → 受け取って、端末に保存して、確定する
@@ -109,7 +112,7 @@ const received = await store.transfer.receive(code, save => applySave(save));
 await store.transfer.unlink();                               // { ok: true } | { ok: false, reason: 'last_device' | … }
 ```
 
-- コードは 12 桁の数字で、24 時間有効。新しいコードを出すと、まだ受け取られていない前のコードは使えなくなる。1 人のプレイヤーに結びつけられる端末は 5 台まで
+- コードは数字で、桁数はゲームごと（6 桁か 12 桁。`store.transfer.codeDigits`）。24 時間有効。表示は `store.transfer.formatCode(code)`（6 桁は `123 456`、12 桁は `1234 5678 9012`）、入力が桁数ちょうどかは `store.transfer.isComplete(code)` で確かめられる。入力に空白や区切りが混ざっていても構わない。新しいコードを出すと、まだ受け取られていない前のコードは使えなくなる。1 人のプレイヤーに結びつけられる端末は 5 台まで
 - 受け取った端末のもとの記録は、結びついた先のプレイヤーにまとめられる（期間ごとに高いほうが残る）。結びついたあとは、どの端末でも同じプレイヤー（同じ順位・なまえ）になる
 - 確定が届かなかったとき（`linked: false`）は、受け取りから 7 日のあいだ、`start()` が送り直す
 - コードの入力の間違いは、端末ごとに 1 時間 10 回まで（同じ回線からの間違いが多いときも、しばらく `too_many_tries` になる）

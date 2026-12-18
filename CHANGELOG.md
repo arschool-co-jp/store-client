@@ -2,6 +2,23 @@
 
 版の付け方: 使い方が変わる（ゲーム側の書き換えが要る）ときは、最初の数字（1.0.0 より前は 2 番目の数字）を上げる。
 
+## 0.3.0
+
+引き継ぎコードの桁数を、ゲームごとに選べるようにした（6 桁か 12 桁。API の管理者が決める）。12 桁のゲームは、書き換えなくてもそのまま動く。
+
+足したこと:
+
+- `createStoreClient({ codeDigits })`: そのゲームの引き継ぎコードの桁数（6 か 12。書かなければ 12）
+- `store.transfer.codeDigits`: そのゲームの桁数
+- `store.transfer.formatCode(code)`: そのゲームの桁数で、表示用に区切る。**6 桁は 3 桁ずつ（`123 456`）**、12 桁は 4 桁ずつ（`1234 5678 9012`）。桁数を超えた分は捨てるので、入力欄の整形にもそのまま使える
+- `store.transfer.isComplete(code)`: 入力が、そのゲームの桁数ちょうどか（空白・区切りは数えない）
+- `formatCode(code, digits)`: 2 つ目の引数で桁数を渡せる（渡さなければ 12）
+
+6 桁のゲームでの書き換え:
+
+- `createStoreClient` に `codeDigits: 6` を足す
+- `CODE_DIGITS`（12 のまま）を使っているところを `store.transfer.codeDigits` に、`formatCode(code)` を `store.transfer.formatCode(code)` に替える
+
 ## 0.2.0
 
 実際のゲームに組み込んで見つかった点の修正。0.1.0 からの書き換えは、下の「変わったこと」の 2 つだけ。

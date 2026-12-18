@@ -1,5 +1,5 @@
 // べつの端末で遊ぶ（引き継ぎコード）。
-//   1. もとの端末: セーブを預けて、12 桁のコードをもらう（issue。24 時間有効）
+//   1. もとの端末: セーブを預けて、コードをもらう（issue。数字 6 桁か 12 桁で、桁数はゲームごと。24 時間有効）
 //   2. あたらしい端末: コードの中身を確かめる（preview。コードは消費しない）
 //   3. あたらしい端末: 受け取る → 端末に保存する → 確定する（receive）。確定で、この端末がもとの端末と同じプレイヤーに結びつく
 // 確定が届かなかったときは、コードを端末に残して、次に開いたときに送り直す（resume）。
@@ -24,15 +24,22 @@ export type ResumeResult = 'none' | 'linked' | 'pending' | 'failed';
 type PendingConfirm = { code: string; base: string };
 
 const KEY = 'pendingConfirm';
+// コードの桁数（ゲームごとに、API の管理者が決める。createStoreClient の codeDigits に渡す）
+export type CodeDigits = 6 | 12;
+// codeDigits を渡さないときの桁数。ゲームの桁数は store.transfer.codeDigits を見る
 export const CODE_DIGITS = 12;
 
 const digitsOf = (code: string) => code.replace(/\D/g, '');
 const failure = (e: unknown): TransferFailure => ({ ok: false, reason: e instanceof StoreError && !e.retryable ? 'error' : 'network' });
 const isSave = (v: unknown): v is SaveData => !!v && typeof v === 'object' && !Array.isArray(v);
 
-// 1234 5678 9012 のように 4 桁ずつ区切る（表示用）
-export function formatCode(code: string): string {
-    return digitsOf(code).replace(/(\d{4})(?=\d)/g, '$1 ');
+// 表示用に区切る。6 桁は 123 456（3 桁ずつ）、12 桁は 1234 5678 9012（4 桁ずつ）。桁数を超えた分は捨てる。
+// 入力の途中（桁が足りない）でも使える。ゲームの桁数で区切るには store.transfer.formatCode(code) を使う
+export function formatCode(code: string, digits: number = CODE_DIGITS): string {
+    const group = digits <= 6 ? 3 : 4;
+    return digitsOf(code)
+        .slice(0, digits)
+        .replace(new RegExp(`(\\d{${group}})(?=\\d)`, 'g'), '$1 ');
 }
 
 export class Transfer {
@@ -41,7 +48,19 @@ export class Transfer {
         private readonly store: Store,
         private readonly sync: Sync,
         private readonly ranking: Ranking,
+        // このゲームのコードの桁数
+        readonly codeDigits: CodeDigits = CODE_DIGITS,
     ) {}
+
+    // このゲームの桁数で、表示用に区切る（6 桁は 123 456、12 桁は 1234 5678 9012）。入力欄の整形にも使える
+    formatCode(code: string): string {
+        return formatCode(code, this.codeDigits);
+    }
+
+    // 入力されたコードが、このゲームの桁数ちょうどか（空白・区切りは数えない）
+    isComplete(code: string): boolean {
+        return digitsOf(code).length === this.codeDigits;
+    }
 
     // コードを出す（save: 預けるセーブ。JSON で 64KB まで・入れ子は 32 段まで。個人情報を入れない）
     async issue(save: SaveData): Promise<IssueResult> {

@@ -12,6 +12,7 @@ export class FakeServer {
     private binding = new Map<string, string>(); // uid → pid
     private players = new Map<string, Player>();
     private codes = new Map<string, Code>();
+    codeDigits = 12; // 出すコードの桁数
     expireAccess = false; // true のあいだ、すべての access_token を期限切れとして扱う
 
     fetch: typeof fetch = async (input, init) => {
@@ -112,7 +113,7 @@ export class FakeServer {
             case 'report_player':
                 return [200, body.p_target === me.pid ? { ok: false, reason: 'self' } : { ok: true }];
             case 'create_transfer': {
-                const code = String(100000000000 + ++this.seq);
+                const code = String(10 ** (this.codeDigits - 1) + ++this.seq);
                 this.codes.set(code, { pid: me.pid, uid, save: body.p_save, claimedBy: null, confirmed: false });
                 return [200, { ok: true, code, expires_at: '2030-01-01T00:00:00.000Z' }];
             }

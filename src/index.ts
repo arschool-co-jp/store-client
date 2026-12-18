@@ -4,7 +4,7 @@ import { Ranking } from './ranking.js';
 import { Session } from './session.js';
 import { defaultStorage, Store, type StorageLike } from './storage.js';
 import { Sync, type SaveData } from './sync.js';
-import { Transfer } from './transfer.js';
+import { Transfer, type CodeDigits } from './transfer.js';
 
 export { StoreError } from './errors.js';
 export { checkName, cleanName, normalizeName, DEFAULT_NAME, NAME_MAX } from './names.js';
@@ -12,9 +12,9 @@ export { PERIODS, type Period } from './period.js';
 export type { Board, BoardEntry, NameResult, Ranking, ReportResult, Run } from './ranking.js';
 export { memoryStorage, type StorageLike } from './storage.js';
 export { canonical, type CheckOptions, type SaveData, type Sync, type SyncHandlers, type SyncStatus } from './sync.js';
-export { CODE_DIGITS, formatCode, type IssueResult, type PreviewResult, type ReceiveResult, type ResumeResult, type Transfer, type TransferFailure, type TransferSummary } from './transfer.js';
+export { CODE_DIGITS, formatCode, type CodeDigits, type IssueResult, type PreviewResult, type ReceiveResult, type ResumeResult, type Transfer, type TransferFailure, type TransferSummary } from './transfer.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 export type Environment = 'production' | 'staging';
 
@@ -30,6 +30,8 @@ export type StoreClientOptions = {
     environment?: Environment;
     // 接続先を直接指定する（ローカルで動かした API など）。environment より優先
     baseUrl?: string;
+    // 引き継ぎコードの桁数（API の管理者から伝えられたもの。6 か 12。既定は 12）
+    codeDigits?: CodeDigits;
     // 保存先（既定は localStorage）
     storage?: StorageLike;
     // ID を作り直したとき（この端末の ID がサーバーで無効になっていた・この端末を外した）。
@@ -70,7 +72,10 @@ export function createStoreClient(options: StoreClientOptions): StoreClient {
     const session = new Session({ baseUrl: host, store, fetch: doFetch, now, timeoutMs: options.timeoutMs ?? 10_000, onReset });
     const ranking = new Ranking(session, store, now, () => crypto.randomUUID());
     const sync = new Sync(session, store, now, () => ranking.forgetBoards());
-    const transfer = new Transfer(session, store, sync, ranking);
+    if (options.codeDigits !== undefined && options.codeDigits !== 6 && options.codeDigits !== 12) {
+        throw new Error(`store-client: codeDigits は 6 か 12 です: ${String(options.codeDigits)}`);
+    }
+    const transfer = new Transfer(session, store, sync, ranking, options.codeDigits);
 
     return {
         gameId: options.gameId,

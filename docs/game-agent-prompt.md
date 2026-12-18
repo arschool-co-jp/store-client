@@ -16,7 +16,8 @@
    | `{{ORIGIN_PRODUCTION}}` / `{{ORIGIN_STAGING}}` | 登録した、ゲームを配信するオリジン | `https://game.arspark.jp` / `https://game-stg.arspark.jp` |
    | `{{MAX_PER_DROP}}` / `{{STEP}}` / `{{MIN_MS_PER_DROP}}` / `{{MAX_SCORE}}` | 登録した、記録の検証の値 | 240 / 10 / 150 / 10000000 |
    | `{{TRANSFER}}` | 引き継ぎを使うか | 使う / 使わない |
-   | `{{CLIENT_VERSION}}` | 使うライブラリの版（[リリース](https://github.com/arschool-co-jp/store-client/releases)の最新） | `0.2.0` |
+   | `{{CODE_DIGITS}}` | 引き継ぎコードの桁数（6 か 12） | 6 |
+   | `{{CLIENT_VERSION}}` | 使うライブラリの版（[リリース](https://github.com/arschool-co-jp/store-client/releases)の最新） | `0.3.0` |
    | `{{CONTACT}}` | 質問・相談・結果の報告を受ける場所 | issue の URL など |
 
 3. 引き継ぎを使わないゲームなら、「べつの パソコンで あそぶ」「セーブの同期」と、確認項目の該当行を消す
@@ -49,6 +50,7 @@
 | ゲームの staging・ローカル開発のオリジン（登録済み） | `{{ORIGIN_STAGING}}`、`http://localhost:58513`、`http://localhost:5173` |
 | 記録の検証 | 1 回の操作で伸びる上限 {{MAX_PER_DROP}}、刻み {{STEP}}、1 回の操作の最短時間 {{MIN_MS_PER_DROP}} ms、記録の上限 {{MAX_SCORE}} |
 | 引き継ぎ・セーブの同期 | {{TRANSFER}} |
+| 引き継ぎコードの桁数 | {{CODE_DIGITS}} |
 | ライブラリの版 | `@arschool/store-client` {{CLIENT_VERSION}} |
 | 連絡先 | {{CONTACT}}（質問・相談・結果の報告は、ここへ） |
 
@@ -79,6 +81,7 @@ import { createStoreClient } from '@arschool/store-client';
 
 export const store = createStoreClient({
   gameId: '{{GAME_ID}}',
+  codeDigits: {{CODE_DIGITS}},                                        // 引き継ぎコードの桁数
   environment: location.origin === '{{ORIGIN_PRODUCTION}}' ? 'production' : 'staging',
   onIdentityReset: () => { /* この端末の ID が作り直された（下記） */ },
 });
@@ -138,7 +141,7 @@ const r = await store.ranking.setName(input); // { ok: true, name } | { ok: fals
 
 ## べつの パソコンで あそぶ（引き継ぎ）
 
-引き継ぎコード（12 桁の数字、24 時間有効）で、2 台目のパソコンを**同じプレイヤーに結びつけます**。結びついたあとは、どちらのパソコンでも同じプレイヤー（同じ順位・なまえ）として遊べます。1 人に 5 台まで。
+引き継ぎコード（{{CODE_DIGITS}} 桁の数字、24 時間有効）で、2 台目のパソコンを**同じプレイヤーに結びつけます**。結びついたあとは、どちらのパソコンでも同じプレイヤー（同じ順位・なまえ）として遊べます。1 人に 5 台まで。
 
 ```ts
 // もとのパソコン: コードを出す
@@ -153,7 +156,7 @@ const received = await store.transfer.receive(code, save => applySave(save));
 - **`receive()` に渡す関数**は、受け取ったセーブを端末に保存します。**保存に失敗したら、元の状態に戻してから例外を投げてください**（ライブラリは確定を送らず、`save_failed` を返します）。確定すると、このパソコンのもとのプレイヤーの記録は、相手のプレイヤーにまとめられます。受け取る前に、いまのデータが置き換わることを利用者に確かめてください
 - `receive()` が `{ ok: true, linked: false }` を返したら、端末への保存は済んでいて、確定だけが届いていません。次の `start()` が送り直すので、利用者には「うけとったよ」と伝えて構いません
 - `receive()` が `{ ok: false, reason: 'confirm_failed' }` を返したら、**端末のデータは受け取ったものに置き換わっていますが、結びつけはできていません**（コードの期限切れなど）。「データは うけとれたよ。つなげるのは もういちど ためしてね」のように、受け取りの失敗（`save_failed` など。端末のデータは元のまま）と分けて伝えてください
-- コードの入力は、空白や区切りが混ざっていても構いません。表示には `formatCode(code)`（4 桁ずつ区切る）が使えます
+- コードの入力は、空白や区切りが混ざっていても構いません。表示には `store.transfer.formatCode(code)` を使います（6 桁は `123 456`、12 桁は `1234 5678 9012` のように区切ります。桁数を超えた分は捨てるので、入力欄の整形にも使えます）。入力が桁数ちょうどかは `store.transfer.isComplete(code)` で確かめられます。**桁数を画面の文言やコードに直接書かず、`store.transfer.codeDigits` を使ってください**
 - **この パソコンを はずす**: `store.transfer.unlink()`。成功すると、このパソコンの ID は作り直しになり（`onIdentityReset` が呼ばれます）、**端末のセーブを最初からに戻すのはゲームの仕事**です。押す前に、消えることを利用者に確かめてください。最後の 1 台は外せません（`last_device`）
 
 ### うまくいかなかったとき（`reason`）
